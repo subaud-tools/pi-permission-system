@@ -487,6 +487,7 @@ So `https://github.com@evil.example:8443/x` is matched as `https://evil.example/
 
 The last matching rule wins, and `*` matches every call, so put it first.
 `*` also crosses `/`, so write the whole scheme and host in an `allow`: `https://*.github.com/*` would also allow `https://evil.example/x.github.com/`.
+Write a pattern the way the address is matched, or it matches nothing: with its scheme and a path (`https://evil.example/*`, not `evil.example` or `https://evil.example`), in lower case, without a port, and an international name in its `xn--` form.
 A call with no web address, or a tool with no website pattern, is decided by the tool's `*`.
 Approving a website for the session covers that scheme and host only (`https://github.com/*`), and never an address the config denies.
 Only the address asked for is checked, not where the page redirects to.

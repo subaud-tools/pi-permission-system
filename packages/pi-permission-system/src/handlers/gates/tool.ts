@@ -42,9 +42,10 @@ export interface ToolPathAccess {
 /**
  * Derive the value used for session-approval pattern suggestions.
  *
- * Bash → command string; MCP → qualified target; everything else → catch-all
- * wildcard. A path-bearing tool that resolved a path never reaches here — its
- * suggestion comes from the already-derived {@link ToolPathAccess} patterns.
+ * Bash → command string; MCP → qualified target; a tool asking for a web
+ * address → that address; everything else → catch-all wildcard. A path-bearing
+ * tool that resolved a path never reaches here — its suggestion comes from the
+ * already-derived {@link ToolPathAccess} patterns.
  */
 function deriveSuggestionValue(
   toolName: string,
@@ -56,7 +57,7 @@ function deriveSuggestionValue(
     case "mcp":
       return check.target ?? "mcp";
     default:
-      return "*";
+      return check.target ?? "*";
   }
 }
 
@@ -189,11 +190,11 @@ export function describeToolGate(
   const decisionValue = deriveDecisionValue(
     gateSurface,
     check,
-    getPathBearingToolPath(tcc.toolName, tcc.input) ?? undefined,
+    getPathBearingToolPath(tcc.toolName, tcc.input) ?? check.target,
   );
 
   // A path-bearing tool carries the AccessPath's alias set; every other surface
-  // (bash command, MCP target, plain tool) carries its already-portable value,
+  // (bash command, MCP target, web address, plain tool) carries its already-portable value,
   // and a bash ask the floor that raised it.
   const accessIntent = pathAccess
     ? accessFactsFromPath(gateSurface, pathAccess.path)

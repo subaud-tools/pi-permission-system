@@ -374,15 +374,28 @@ export class PermissionManager implements ScopedPermissionManager {
       intent.input,
       this.loader.getConfiguredMcpServerNames(),
     );
-    return buildCheckResult(
-      surface,
-      values,
-      resultExtras,
-      toolName,
-      intent.surface,
-      fullRules,
-      this.flavor,
-    );
+    const resultUnder = (rules: Ruleset): PermissionCheckResult =>
+      buildCheckResult(
+        surface,
+        values,
+        resultExtras,
+        toolName,
+        intent.surface,
+        rules,
+        this.flavor,
+      );
+    const result = resultUnder(fullRules);
+    if (
+      result.source !== "session" ||
+      result.target === undefined ||
+      classifyToolKind(surface) !== "extension"
+    ) {
+      return result;
+    }
+    // Session rules come last, so an approval would otherwise answer ahead of
+    // a rule that denies this web address.
+    const configured = resultUnder(composedRules);
+    return configured.state === "deny" ? configured : result;
   }
 }
 

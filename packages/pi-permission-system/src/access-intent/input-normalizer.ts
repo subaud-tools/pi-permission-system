@@ -12,6 +12,7 @@ import {
 } from "./mcp-targets";
 import { PATH_SURFACES, surfaceFamilyOf } from "./path-surfaces";
 import { classifyToolKind } from "./tool-kind";
+import { webAddressOf } from "./web-address";
 
 /**
  * Build the {@link AccessIntent} an external policy query (the `Symbol.for()`
@@ -112,6 +113,8 @@ function buildInputForSurface(
   if (surface === "bash") return { command: v };
   if (surface === "skill") return { name: v };
   if (surfaceFamilyOf(surface) === "external_directory") return { path: v };
+  // A tool's one portable value is its web address, when the call had one.
+  if (webAddressOf({ url: v }) !== null) return { url: v };
   // MCP and tool surfaces: normalizeInput handles them from the surface alone.
   return {};
 }
@@ -125,15 +128,16 @@ export interface NormalizedInput {
   surface: string;
   /**
    * Alternative lookup names for this one access, most-specific first.
-   * MCP targets and a bash command's spellings are the only sources of more
-   * than one; every other surface produces a single-element array. Order does
-   * not decide which rule wins (rule position does); it decides which name the
-   * decision is reported under when the winning rule matches several.
+   * MCP targets, a bash command's spellings, and a tool's web address are the
+   * only sources of more than one; every other surface produces a
+   * single-element array. Order does not decide which rule wins (rule position
+   * does); it decides which name the decision is reported under when the
+   * winning rule matches several.
    */
   values: string[];
   /**
    * Surface-specific fields forwarded verbatim into `PermissionCheckResult`
-   * (e.g. `{ command }` for bash, `{ target }` for mcp).
+   * (e.g. `{ command }` for bash, `{ target }` for mcp and a web address).
    */
   resultExtras: Record<string, unknown>;
 }
@@ -146,7 +150,8 @@ export interface NormalizedInput {
  * (`path`, `external_directory`, `read`, `write`, `edit`, `grep`, `find`,
  * `ls`) now route through the access-path gate (#502) and service/RPC builder
  * (#503) before reaching the manager, so they never arrive here with a real
- * path value — all fall through to the extension catch-all `["*"]`.
+ * path value — all fall through to the catch-all `["*"]`. An extension tool
+ * asking for a web address is also looked up by that address.
  *
  * @param toolName - Normalized (trimmed) tool name from the tool-call event.
  * @param input    - Raw input payload from the tool-call event.
@@ -190,12 +195,20 @@ export function normalizeInput(
         createPiMcpToolTargets(toolName, configuredMcpServerNames),
       );
 
-    // --- All other surfaces (path-bearing tools and extension tools) ---
-    // Path-bearing tools with a present path never reach here — the gate emits
-    // an access-path intent (#502). Missing-path and extension-tool cases both
-    // collapse to the surface catch-all.
+    // --- Extension tools ---
+    case "extension": {
+      const address = webAddressOf(input);
+      return {
+        surface: toolName,
+        values: address === null ? ["*"] : [address, "*"],
+        resultExtras: address === null ? {} : { target: address },
+      };
+    }
+
+    // --- Path-bearing tools ---
+    // One with a present path never reaches here — the gate emits an
+    // access-path intent (#502). Without one it is the surface catch-all.
     case "path":
-    case "extension":
       return {
         surface: toolName,
         values: ["*"],

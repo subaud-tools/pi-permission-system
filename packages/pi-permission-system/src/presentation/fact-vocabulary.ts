@@ -1,4 +1,5 @@
 import type { AttributedEffect } from "#src/access-intent/effect";
+import { webAddressOf } from "#src/access-intent/web-address";
 import type { BashCommandContext } from "#src/types";
 import {
   allEvidence,
@@ -56,7 +57,9 @@ export function valueLabel(payload: PromptPayload): string {
     case "mcp":
       return "target";
     case "tool":
-      return "tool";
+      return webAddressOf({ url: payload.request.value }) === null
+        ? "tool"
+        : "address";
     case "path":
     case "external_directory":
       return "path";

@@ -466,6 +466,32 @@ A tool is withheld from the model entirely only when **every** pattern configure
 So `"bash": "deny"` hides the tool, while `"bash": { "*": "deny", "git *": "ask" }` keeps it visible — the agent can attempt a `git` command and be prompted, and everything else is denied at the gate.
 Ordering follows the same last-match-wins rule as every other lookup: an exception written *after* the `deny` catch-all is reachable, while one written *before* it is shadowed and the tool is hidden.
 
+#### Website Patterns for Extension Tools
+
+When an extension tool's input has a text `url` that is an `http` or `https` address, an object value can decide by website.
+The address is matched as `<scheme>://<host><path and query>`: the host in lower case, without a user name, a port, or a dot at the end, and `/` as the path of a bare host.
+So `https://github.com@evil.example:8443/x` is matched as `https://evil.example/x`.
+
+```jsonc
+{
+  "permission": {
+    "webfetch": {
+      "*": "ask",
+      "https://github.com/*": "allow",
+      "https://evil.example/*": "deny",
+      "http://evil.example/*": "deny"
+    }
+  }
+}
+```
+
+The last matching rule wins, and `*` matches every call, so put it first.
+`*` also crosses `/`, so write the whole scheme and host in an `allow`: `https://*.github.com/*` would also allow `https://evil.example/x.github.com/`.
+Write a pattern the way the address is matched, or it matches nothing: with its scheme and a path (`https://evil.example/*`, not `evil.example` or `https://evil.example`), in lower case, without a port, and an international name in its `xn--` form.
+A call with no web address, or a tool with no website pattern, is decided by the tool's `*`.
+Approving a website for the session covers that scheme and host only (`https://github.com/*`), and never an address the config denies.
+Only the address asked for is checked, not where the page redirects to.
+
 #### Path Patterns for File Tools
 
 For path-bearing tools (`read`, `write`, `edit`, `find`, `grep`, `ls`), an object value maps file-path patterns to actions.

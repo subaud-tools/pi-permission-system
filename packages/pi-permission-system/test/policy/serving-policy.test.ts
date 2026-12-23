@@ -77,6 +77,33 @@ describe("ResolverServingPolicy over real recorded authority", () => {
     }
   });
 
+  test("judges a child's website ask against the parent's website rules", () => {
+    const policy = servingPolicyOver({
+      webfetch: {
+        "*": "ask",
+        "https://good.example/*": "allow",
+        "https://evil.example/*": "deny",
+      },
+    });
+    const stateFor = (value: string) =>
+      policy.resolve(
+        makeForwardedAccessIntent({
+          surface: "webfetch",
+          matchValues: [value],
+        }),
+      ).state;
+    try {
+      expect(stateFor("https://evil.example/x")).toBe("deny");
+      expect(stateFor("https://good.example/x")).toBe("allow");
+      // A call with no address is relayed under the tool's name, and "*" is
+      // the catch-all, never an address.
+      expect(stateFor("webfetch")).toBe("ask");
+      expect(stateFor("*")).toBe("ask");
+    } finally {
+      policy.cleanup();
+    }
+  });
+
   test("answers a child that already named a direction on that surface alone", () => {
     const policy = servingPolicyOver({
       "*": "allow",

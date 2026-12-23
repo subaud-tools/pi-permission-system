@@ -96,7 +96,7 @@ export function narrowBashAskPayload(
 
 /**
  * The decision-relevant value: the offending command for bash, the qualified
- * target for MCP, the tool name otherwise.
+ * target for MCP, the web address a tool asks for, the tool name otherwise.
  *
  * A bash check with no command yields the empty string rather than the tool
  * name — the ask is about a command, and naming the surface instead would
@@ -109,7 +109,7 @@ function askValue(
 ): string {
   if (bash) return check.command ?? "";
   if (mcp) return check.target ?? "";
-  return check.toolName;
+  return check.target ?? check.toolName;
 }
 
 /**

@@ -5,7 +5,6 @@ import {
 import { sessionCommandIndex } from "#src/access-intent/bash/wrapper-analysis";
 import {
   type CapabilityDirection,
-  PATH_BEARING_TOOLS,
   surfaceFamilyMembers,
   surfaceFamilyOf,
 } from "#src/access-intent/path-surfaces";
@@ -101,6 +100,15 @@ export function suggestMcpPattern(target: string): string {
   }
 
   return "*";
+}
+
+/**
+ * Suggest a session-approval pattern for an extension tool: every page of the
+ * site its web address names, or the catch-all for a call without one.
+ */
+function suggestToolPattern(value: string): string {
+  const site = /^https?:\/\/[^/]+\//.exec(value);
+  return site ? `${site[0]}*` : "*";
 }
 
 /** Scope labels for the forwarded-approval two-step scope select. */
@@ -236,18 +244,18 @@ function buildLabel(pattern: string, surface: string): string {
     case "path":
       return `Yes, allow path "${pattern}" for this session`;
     default:
-      // Path-bearing tools with a specific path pattern show the pattern.
-      if (PATH_BEARING_TOOLS.has(surface) && pattern !== "*") {
+      // A path-bearing tool's path and an extension tool's website are shown.
+      if (pattern !== "*") {
         return `Yes, allow ${surface} "${pattern}" for this session`;
       }
-      // Tool surfaces with catch-all or extension tools.
+      // Tool surfaces with catch-all.
       return `Yes, allow tool "${surface}" for this session`;
   }
 }
 
 /**
  * Suggest a session-approval pattern from a surface's own value vocabulary —
- * a bash command, an MCP target, a skill name.
+ * a bash command, an MCP target, a skill name, a tool's web address.
  *
  * Returns a `SessionApprovalSuggestion` with the surface, the wildcard pattern
  * to store in `SessionRules`, and a human-readable dialog label. Any surface
@@ -275,7 +283,7 @@ export function suggestSessionPattern(
       break;
     default:
       // Extension tools, and path-bearing tools invoked without a path.
-      pattern = "*";
+      pattern = suggestToolPattern(value);
       break;
   }
 

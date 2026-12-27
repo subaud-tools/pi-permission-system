@@ -266,6 +266,10 @@ export default function piPermissionSystemExtension(pi: ExtensionAPI): void {
       permissionManager.getComposedConfigRules(
         session.lastKnownActiveAgentName ?? undefined,
       ),
+    getActiveAgentRepoRules: () =>
+      permissionManager.getRepoConfigRules(
+        session.lastKnownActiveAgentName ?? undefined,
+      ),
   });
 
   // Explicitly annotated to break a type-inference cycle: the selection's

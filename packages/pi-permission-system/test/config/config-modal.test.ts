@@ -1,3 +1,4 @@
+import type { SettingItem } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import { registerPermissionSystemCommand } from "#src/config/config-modal";
 import type { CommandConfigStore } from "#src/config/config-store";
@@ -13,7 +14,7 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
 }));
 
 interface RecordedSettingsList {
-  items: { id: string; currentValue: string }[];
+  items: SettingItem[];
   onChange: (id: string, newValue: string) => void;
   updates: [string, string][];
 }
@@ -24,7 +25,7 @@ vi.mock("@earendil-works/pi-tui", () => ({
   SettingsList: class {
     readonly updates: [string, string][] = [];
     constructor(
-      readonly items: { id: string; currentValue: string }[],
+      readonly items: SettingItem[],
       _maxVisible: number,
       _theme: unknown,
       readonly onChange: (id: string, newValue: string) => void,
@@ -103,14 +104,21 @@ function lastNotification(notifications: Notification[]): Notification {
  */
 function makeConfigStore(
   initial: PermissionSystemExtensionConfig,
-  { saves = true }: { saves?: boolean } = {},
+  {
+    saves = true,
+    yoloModeFile,
+  }: { saves?: boolean; yoloModeFile?: () => string | undefined } = {},
 ) {
   let config = { ...initial };
-  const save = vi.fn((knobs: RuntimeKnobValues): boolean => {
+  const save = vi.fn((knobs: Partial<RuntimeKnobValues>): boolean => {
     if (saves) config = { ...config, ...knobs };
     return saves;
   });
-  const store: CommandConfigStore = { current: () => config, save };
+  const store: CommandConfigStore = {
+    current: () => config,
+    save,
+    yoloModeFile: yoloModeFile ?? (() => undefined),
+  };
   return { store, save };
 }
 
@@ -349,13 +357,14 @@ describe("/permission-system command", () => {
     async function openModal(store: CommandConfigStore): Promise<{
       list: RecordedSettingsList;
       ctx: CommandContextStub;
+      notifications: Notification[];
     }> {
       const { definition } = captureCommand({ store });
-      const { ctx } = createCommandContext(true);
+      const { ctx, notifications } = createCommandContext(true);
       settingsLists.length = 0;
       await definition.handler("", ctx);
       expect(settingsLists).toHaveLength(1);
-      return { list: settingsLists[0], ctx };
+      return { list: settingsLists[0], ctx, notifications };
     }
 
     it("lists the four knobs in order with their current values", async () => {
@@ -375,6 +384,36 @@ describe("/permission-system command", () => {
       ]);
     });
 
+    it("shows a yoloMode a project's file sets, with no value to pick", async () => {
+      const { store } = makeConfigStore(DEFAULT_EXTENSION_CONFIG, {
+        yoloModeFile: () => "/repo/config.json",
+      });
+      const { list } = await openModal(store);
+
+      const [yoloMode, reviewLog] = list.items;
+      expect(yoloMode).toMatchObject({ id: "yoloMode", currentValue: "off" });
+      expect(yoloMode.description).toContain("/repo/config.json");
+      expect(yoloMode.values).toBeUndefined();
+      expect(reviewLog.values).toEqual(["on", "off"]);
+    });
+
+    it("saves nothing when a file sets yoloMode while the list is open", async () => {
+      const yoloModeFile = vi.fn<() => string | undefined>();
+      const { store, save } = makeConfigStore(DEFAULT_EXTENSION_CONFIG, {
+        yoloModeFile,
+      });
+      const { list, notifications } = await openModal(store);
+      yoloModeFile.mockReturnValue("/repo/config.json");
+
+      list.onChange("yoloMode", "on");
+
+      expect(save).not.toHaveBeenCalled();
+      expect(list.updates).toContainEqual(["yoloMode", "off"]);
+      expect(lastNotification(notifications).message).toContain(
+        "/repo/config.json",
+      );
+    });
+
     it("puts a toggle back when the store refuses the save", async () => {
       const { store, save } = makeConfigStore(DEFAULT_EXTENSION_CONFIG, {
         saves: false,
@@ -392,16 +431,13 @@ describe("/permission-system command", () => {
       ]);
     });
 
-    it("saves a toggled knob and re-syncs the list from the store", async () => {
+    it("saves the toggled knob alone and re-syncs the list from the store", async () => {
       const { store, save } = makeConfigStore(DEFAULT_EXTENSION_CONFIG);
       const { list, ctx } = await openModal(store);
 
       list.onChange("debugLog", "on");
 
-      expect(save).toHaveBeenCalledWith(
-        { ...DEFAULT_EXTENSION_CONFIG, debugLog: true },
-        ctx,
-      );
+      expect(save).toHaveBeenCalledWith({ debugLog: true }, ctx);
       expect(list.updates).toEqual([
         ["yoloMode", "off"],
         ["permissionReviewLog", "on"],

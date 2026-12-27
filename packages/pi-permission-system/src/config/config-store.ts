@@ -10,23 +10,25 @@ import {
 } from "./command-effects-config";
 import { writeConfigValues } from "./config-file-writer";
 import type { ConfigIssueSource } from "./config-issue-reporter";
-import { loadAndMergeConfigs } from "./config-loader";
+import { loadAndMergeConfigs, loadUnifiedConfig } from "./config-loader";
 import {
   getGlobalConfigPath,
   getLegacyExtensionConfigPath,
   getLegacyGlobalPolicyPath,
   getLegacyProjectPolicyPath,
+  getProjectConfigPath,
 } from "./config-paths";
 import { buildResolvedConfigLogEntry } from "./config-reporter";
 import {
   DEFAULT_EXTENSION_CONFIG,
   EXTENSION_ROOT,
+  isRuntimeKnob,
   normalizePermissionSystemConfig,
   type PermissionSystemExtensionConfig,
   type RuntimeKnobValues,
-  runtimeKnobValues,
 } from "./extension-config";
 import type { ResolvedPolicyPaths } from "./policy-loader";
+import { readRepoConfig } from "./repo-tops";
 import { syncPermissionSystemStatus } from "./status";
 
 /** Read-only view of the current config — for consumers that only read. */
@@ -54,8 +56,13 @@ export interface SessionConfigStore extends ConfigReader {
  * coupling between the class and test doubles.
  */
 export interface CommandConfigStore extends ConfigReader {
-  /** Persist the runtime knobs; `true` when the file was written. */
-  save(knobs: RuntimeKnobValues, ctx: ExtensionCommandContext): boolean;
+  /** Persist the given runtime knobs; `true` when the file was written. */
+  save(
+    knobs: Partial<RuntimeKnobValues>,
+    ctx: ExtensionCommandContext,
+  ): boolean;
+  /** Reload, then name the project's file that decides `yoloMode`, if one does. */
+  yoloModeFile(): string | undefined;
 }
 
 /** Narrow view of the manager's resolved policy paths (for `logResolvedPaths`). */
@@ -89,6 +96,7 @@ export class ConfigStore
 {
   private config: PermissionSystemExtensionConfig;
   private configIssues: readonly string[] = [];
+  private lastLoad: Parameters<ConfigStore["refresh"]> = [undefined, false];
   // Held beside the runtime config rather than on it: `refresh()` rebuilds the
   // config through `normalizePermissionSystemConfig`, which would drop it.
   private declared: DeclaredCommandEffects = NO_DECLARED_COMMAND_EFFECTS;
@@ -143,12 +151,23 @@ export class ConfigStore
    * questions about them.
    */
   refresh(cwd: string | undefined, projectTrusted: boolean): void {
+    this.lastLoad = [cwd, projectTrusted];
     const mergeResult = loadAndMergeConfigs(
       this.deps.agentDir,
       cwd ?? "",
       EXTENSION_ROOT,
       { includeProjectScope: projectTrusted },
     );
+    // Of a project config further up, `yoloMode: false` is the one setting read.
+    for (const {
+      path,
+      onlyRestricts,
+    } of this.deps.policyPaths.getResolvedPolicyPaths()) {
+      if (!onlyRestricts || !path) continue;
+      const { config, issues } = readRepoConfig(path);
+      mergeResult.issues.push(...issues);
+      if (config.yoloMode === false) mergeResult.merged.yoloMode = false;
+    }
     const runtimeConfig = normalizePermissionSystemConfig(mergeResult.merged);
     this.config = runtimeConfig;
     this.declared = mergeResult.declaredCommandEffects;
@@ -171,16 +190,36 @@ export class ConfigStore
     });
   }
 
+  yoloModeFile(): string | undefined {
+    this.refresh(...this.lastLoad);
+    const above = this.deps.policyPaths
+      .getResolvedPolicyPaths()
+      .flatMap(({ path, onlyRestricts }) =>
+        onlyRestricts && path ? [path] : [],
+      )
+      .find((path) => readRepoConfig(path).config.yoloMode === false);
+    const [cwd, projectTrusted] = this.lastLoad;
+    if (above || !cwd || !projectTrusted) return above;
+    return [getProjectConfigPath(cwd), getLegacyProjectPolicyPath(cwd)].find(
+      (path) => loadUnifiedConfig(path).config.yoloMode !== undefined,
+    );
+  }
+
   /**
-   * Save the runtime knobs to the global config file, then merge them into
-   * the current config and sync UI status.
+   * Save the given runtime knobs to the global config file, then reload, since
+   * a project config may still decide one of them, and sync UI status.
    *
    * Returns whether the file was written; a failure has already been
    * reported to the operator through `ctx`.
    */
-  save(knobs: RuntimeKnobValues, ctx: ExtensionCommandContext): boolean {
+  save(
+    knobs: Partial<RuntimeKnobValues>,
+    ctx: ExtensionCommandContext,
+  ): boolean {
     const globalPath = getGlobalConfigPath(this.deps.agentDir);
-    const written = runtimeKnobValues(knobs);
+    const written = Object.fromEntries(
+      Object.entries(knobs).filter(([key]) => isRuntimeKnob(key)),
+    );
 
     const result = writeConfigValues(globalPath, written);
     if (result.kind === "refused") {
@@ -195,10 +234,10 @@ export class ConfigStore
       return false;
     }
 
-    this.config = { ...this.config, ...written };
+    this.refresh(...this.lastLoad);
     syncPermissionSystemStatus(ctx, this.config);
 
-    this.deps.logger.debug("config.saved", { ...written });
+    this.deps.logger.debug("config.saved", written);
     return true;
   }
 

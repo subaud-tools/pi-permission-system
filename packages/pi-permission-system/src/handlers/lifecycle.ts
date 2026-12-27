@@ -33,7 +33,8 @@ export const SESSION_ENDED_REASON =
 
 export const UNTRUSTED_PROJECT_MESSAGE =
   "pi-permission-system: project is not trusted — skipping project-scoped " +
-  "permission configuration. Only global policy applies. Grant project trust " +
+  "permission configuration. Only global policy applies, and what the " +
+  "repository above this directory restricts. Grant project trust " +
   "to load this project's permission rules.";
 
 /**

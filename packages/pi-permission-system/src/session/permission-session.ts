@@ -114,6 +114,7 @@ export class PermissionSession implements ToolCallGateInputs {
   resetForNewSession(ctx: ExtensionContext, projectTrusted: boolean): void {
     this.permissionManager.configureForCwd(
       projectTrusted ? ctx.cwd : undefined,
+      ctx.cwd,
     );
     this.skillEntries = [];
     this.toolSurfaceBaseline.reset();
@@ -142,6 +143,7 @@ export class PermissionSession implements ToolCallGateInputs {
   reload(projectTrusted: boolean): void {
     this.permissionManager.configureForCwd(
       projectTrusted ? this.context?.cwd : undefined,
+      this.context?.cwd,
     );
     this.skillEntries = [];
     // The tool-surface baseline deliberately survives a reload: a reload is

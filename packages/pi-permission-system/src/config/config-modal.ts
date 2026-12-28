@@ -4,6 +4,7 @@ import {
   getSettingsListTheme,
 } from "@earendil-works/pi-coding-agent";
 import { type SettingItem, SettingsList } from "@earendil-works/pi-tui";
+import type { RepoRules } from "#src/policy/repo-rules";
 import type { Ruleset } from "#src/policy/rule";
 import type { CommandConfigStore } from "./config-store";
 import {
@@ -21,6 +22,8 @@ interface PermissionSystemConfigController {
   configPath: string;
   /** Returns the composed config-layer ruleset for the active agent scope. */
   getActiveAgentConfigRules(): Ruleset;
+  /** Returns the rules of the project configs further up. */
+  getActiveAgentRepoRules?(): readonly RepoRules[];
 }
 
 const ON_OFF = ["on", "off"];
@@ -82,7 +85,7 @@ function toOnOff(value: boolean): string {
   return value ? "on" : "off";
 }
 
-function formatRulesSummary(rules: Ruleset): string {
+function formatRulesSummary(rules: Ruleset, label = "rules"): string {
   const configRules = rules.filter((r) => r.layer === "config" && r.origin);
   if (configRules.length === 0) return "";
   const formatted = configRules
@@ -92,7 +95,7 @@ function formatRulesSummary(rules: Ruleset): string {
       return `${key}=${r.action} (${r.origin})`;
     })
     .join(", ");
-  return `\n  rules: ${formatted}`;
+  return `\n  ${label}: ${formatted}`;
 }
 
 function summarizeConfig(knobs: RuntimeKnobValues, rules?: Ruleset): string {
@@ -103,22 +106,22 @@ function summarizeConfig(knobs: RuntimeKnobValues, rules?: Ruleset): string {
   return `${knobSummary}${rulesSuffix}`;
 }
 
-function buildSettingItems(knobs: RuntimeKnobValues): SettingItem[] {
+/** A `yoloMode` that a project's file decides is shown without values to pick. */
+function buildSettingItems(config: CommandConfigStore): SettingItem[] {
+  const yoloModeFile = config.yoloModeFile();
+  const knobs = config.current();
   return RUNTIME_KNOB_KEYS.map((id) => ({
     id,
     ...KNOB_PRESENTATION[id],
     currentValue: toOnOff(knobs[id]),
-    values: ON_OFF,
+    ...(id === "yoloMode" && yoloModeFile
+      ? { description: setByNotice(yoloModeFile) }
+      : { values: ON_OFF }),
   }));
 }
 
-function applySetting(
-  knobs: RuntimeKnobValues,
-  id: string,
-  value: string,
-): RuntimeKnobValues {
-  if (!isRuntimeKnob(id)) return knobs;
-  return { ...knobs, [id]: value === "on" };
+function setByNotice(path: string): string {
+  return `Set by ${path}. It can only be changed there.`;
 }
 
 function syncSettingValues(
@@ -159,18 +162,18 @@ async function openSettingsModal(
   await ctx.ui.custom<void>(
     (_tui, _theme, _keybindings, done) => {
       const settingsList = new SettingsList(
-        buildSettingItems(controller.config.current()),
+        buildSettingItems(controller.config),
         10,
         getSettingsListTheme(),
         (id, newValue) => {
-          controller.config.save(
-            applySetting(
-              runtimeKnobValues(controller.config.current()),
-              id,
-              newValue,
-            ),
-            ctx,
-          );
+          // Only this one: the others may be a project config's, not home's.
+          const setBy =
+            id === "yoloMode" ? controller.config.yoloModeFile() : undefined;
+          if (setBy) {
+            ctx.ui.notify(`YOLO mode: ${setByNotice(setBy)}`, "warning");
+          } else if (isRuntimeKnob(id)) {
+            controller.config.save({ [id]: newValue === "on" }, ctx);
+          }
           syncSettingValues(settingsList, controller.config.current());
         },
         () => done(),
@@ -194,8 +197,11 @@ function handleArgs(
 
   if (normalized === "show") {
     const rules = controller.getActiveAgentConfigRules();
+    const repoRules = (controller.getActiveAgentRepoRules?.() ?? []).map(
+      ({ path, rules }) => formatRulesSummary(rules, `only restricts, ${path}`),
+    );
     ctx.ui.notify(
-      `permission-system: ${summarizeConfig(controller.config.current(), rules)}`,
+      `permission-system: ${summarizeConfig(controller.config.current(), rules)}${repoRules.join("")}`,
       "info",
     );
     return true;

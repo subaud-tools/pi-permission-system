@@ -19,6 +19,7 @@ import {
 } from "#src/config/policy-loader";
 import { type PathFlavor, posixPathFlavor } from "#src/path/path-flavor";
 import type { PermissionCheckResult, PermissionState } from "#src/types";
+import { type RepoRules, RepoRulesLoader, strictestAction } from "./repo-rules";
 import type { Rule, Ruleset, ScopeName } from "./rule";
 import {
   evaluate,
@@ -53,6 +54,8 @@ type ResolvedPermissions = {
    * Session rules are appended at call-time inside check().
    */
   composedRules: Ruleset;
+  /** The rules of the project configs further up, which only restrict. */
+  repoRules: RepoRules[];
   /**
    * Non-global scopes whose config file failed to load or validate. When
    * non-empty the composed ruleset has been floored allow→ask (#646); the
@@ -72,7 +75,14 @@ type ResolvedPermissions = {
  * test mocks can satisfy it without an `as unknown as PermissionManager` cast.
  */
 export interface ScopedPermissionManager {
-  configureForCwd(cwd: string | undefined | null): void;
+  /**
+   * `cwd` is withheld for an untrusted project; `sessionCwd` never is, because
+   * the files further up only restrict.
+   */
+  configureForCwd(
+    cwd: string | undefined | null,
+    sessionCwd?: string | null,
+  ): void;
   /**
    * Unified resolution entry point (Phase 6 Step 6, #478).
    *
@@ -118,6 +128,7 @@ export class PermissionManager implements ScopedPermissionManager {
   private readonly flavor: PathFlavor;
   private readonly isYoloEnabled: () => boolean;
   private loader: PolicyLoader;
+  private repo: RepoRulesLoader;
   private readonly resolvedPermissionsCache = new Map<
     string,
     FileCacheEntry<ResolvedPermissions>
@@ -134,6 +145,7 @@ export class PermissionManager implements ScopedPermissionManager {
           ? derivePolicyLoaderOptions(options.agentDir, undefined)
           : {},
       );
+    this.repo = new RepoRulesLoader(undefined, this.flavor);
   }
 
   /**
@@ -143,11 +155,15 @@ export class PermissionManager implements ScopedPermissionManager {
    * When `agentDir` was not provided at construction (a manager over an
    * injected `policyLoader`), only the cache is cleared.
    */
-  configureForCwd(cwd: string | undefined | null): void {
+  configureForCwd(
+    cwd: string | undefined | null,
+    sessionCwd: string | undefined | null = cwd,
+  ): void {
     if (this.agentDir !== undefined) {
       this.loader = new FilePolicyLoader(
         derivePolicyLoaderOptions(this.agentDir, cwd),
       );
+      this.repo = new RepoRulesLoader(sessionCwd, this.flavor);
     }
     this.resolvedPermissionsCache.clear();
   }
@@ -180,12 +196,15 @@ export class PermissionManager implements ScopedPermissionManager {
   }
 
   getResolvedPolicyPaths(): ResolvedPolicyPaths {
-    return this.loader.getResolvedPolicyPaths();
+    return [
+      ...this.loader.getResolvedPolicyPaths(),
+      ...this.repo.resolvedPaths(),
+    ];
   }
 
   private resolvePermissions(agentName?: string): ResolvedPermissions {
     const cacheKey = agentName ?? "__global__";
-    const stamp = this.loader.getCacheStamp(agentName);
+    const stamp = this.loader.getCacheStamp(agentName) + this.repo.stamp();
     const cached = this.resolvedPermissionsCache.get(cacheKey);
     if (cached?.stamp === stamp) {
       return cached.value;
@@ -193,6 +212,7 @@ export class PermissionManager implements ScopedPermissionManager {
 
     const scopes = this.loader.loadScopes(agentName);
     const composed = composeScopes(scopes);
+    const repo = this.repo.load(scopes);
 
     // The universal "*" feeds synthesizeDefaults() only — it is not a config
     // rule, so extension tools fall through to source:"default".
@@ -212,7 +232,7 @@ export class PermissionManager implements ScopedPermissionManager {
     // Fail closed when a flooring scope's config is invalid: floor every
     // `allow` (including one inherited from a lower scope) to `ask` so a
     // higher scope meant to tighten policy cannot silently fail open (#646).
-    const failClosedScopes = scopes
+    const failClosedScopes = [...scopes, ...repo.scopes]
       .filter(
         (scope) => scope.floorsWhenInvalid && scope.config.invalid === true,
       )
@@ -225,7 +245,8 @@ export class PermissionManager implements ScopedPermissionManager {
 
     const value: ResolvedPermissions = {
       composedRules: effectiveRules,
-      failClosedScopes,
+      repoRules: repo.rules,
+      failClosedScopes: [...new Set(failClosedScopes)],
       legacyMcpToolKeys: [...new Set(composed.relocatedMcpToolKeys)],
     };
     this.resolvedPermissionsCache.set(cacheKey, { stamp, value });
@@ -243,12 +264,29 @@ export class PermissionManager implements ScopedPermissionManager {
     return composedRules.filter((r) => r.layer === "config");
   }
 
+  /** Each project config further up, with the rules it adds. */
+  getRepoConfigRules(agentName?: string): RepoRules[] {
+    return this.resolvePermissions(agentName).repoRules.map((repo) => ({
+      path: repo.path,
+      rules: repo.rules.filter((rule) => rule.origin === "project"),
+    }));
+  }
+
   /**
    * Get the tool-level permission state for a tool, without considering
    * command-level rules. Used for tool injection decisions.
    */
   getToolPermission(toolName: string, agentName?: string): PermissionState {
-    const { composedRules } = this.resolvePermissions(agentName);
+    const { composedRules, repoRules } = this.resolvePermissions(agentName);
+    return strictestAction(composedRules, repoRules, (rules) =>
+      this.toolPermissionUnder(rules, toolName),
+    );
+  }
+
+  private toolPermissionUnder(
+    composedRules: Ruleset,
+    toolName: string,
+  ): PermissionState {
     const name = toolName.trim();
     if (classifyToolKind(name) === "mcp-tool") {
       return this.resolvePiMcpTool(name, composedRules);
@@ -273,7 +311,16 @@ export class PermissionManager implements ScopedPermissionManager {
    * `deny` this answer turns on.
    */
   isToolFullyDenied(toolName: string, agentName?: string): boolean {
-    const { composedRules } = this.resolvePermissions(agentName);
+    const { composedRules, repoRules } = this.resolvePermissions(agentName);
+    return [composedRules, ...repoRules.map(({ rules }) => rules)].some(
+      (rules) => this.isToolFullyDeniedUnder(rules, toolName),
+    );
+  }
+
+  private isToolFullyDeniedUnder(
+    composedRules: Ruleset,
+    toolName: string,
+  ): boolean {
     const name = toolName.trim();
     if (classifyToolKind(name) === "mcp-tool") {
       return this.resolvePiMcpTool(name, composedRules) === "deny";
@@ -320,7 +367,23 @@ export class PermissionManager implements ScopedPermissionManager {
     intent: ResolvedAccessIntent,
     sessionRules?: Ruleset,
   ): PermissionCheckResult {
-    const { composedRules } = this.resolvePermissions(intent.agentName);
+    const { composedRules, repoRules } = this.resolvePermissions(
+      intent.agentName,
+    );
+    return this.repo.strictest(
+      this.checkUnder(composedRules, intent, sessionRules),
+      repoRules,
+      intent,
+      (rules, fromTops) => this.checkUnder(rules, fromTops, sessionRules),
+    );
+  }
+
+  /** Answer `intent` from one composed ruleset. */
+  private checkUnder(
+    composedRules: Ruleset,
+    intent: ResolvedAccessIntent,
+    sessionRules?: Ruleset,
+  ): PermissionCheckResult {
     const composedWithSession: Ruleset = sessionRules?.length
       ? [...composedRules, ...sessionRules]
       : composedRules;

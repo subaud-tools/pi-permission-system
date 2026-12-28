@@ -13,9 +13,34 @@ Project config overrides global config; per-agent frontmatter overrides both.
 
 **Project config requires project trust.**
 Project and project-agent scopes (both permission policy and runtime config such as `yoloMode`) are loaded only when Pi reports the project as trusted (`ctx.isProjectTrusted()`).
-In an untrusted directory, only global (and global-agent) config applies, so an untrusted repository cannot loosen your global policy; the extension surfaces a loud warning plus a `project_trust.skipped` review-log entry when it skips a project scope.
+In an untrusted directory, only global (and global-agent) config applies, and what [the repo's top](#project-rules-are-read-from-the-repos-top) restricts, so an untrusted repository cannot loosen your global policy; the extension surfaces a loud warning plus a `project_trust.skipped` review-log entry when it skips a project scope.
 Grant project trust (or configure `defaultProjectTrust`) to load the project's config; a trust grant reloads project policy on the next `resources_discover` reload.
 See [migration/0644-project-trust-gating.md](migration/0644-project-trust-gating.md).
+
+### Project rules are read from the repo's top
+
+In a git repo, the project config at the repo's top is read whichever folder in it Pi is started in.
+From a linked worktree, the one at its main checkout's top is read too.
+
+These files only restrict, whether or not the project is trusted:
+
+- Their `deny` and `ask` hold over a looser answer of the started folder, so the strictest of the project's files decides.
+  An `allow` is an exception to a `deny` or `ask` of the same file, and never loosens another.
+- `"yoloMode": false` turns yolo mode off.
+  No other setting is read, `"yoloMode": true` included.
+  While a project's file sets it, the settings window shows it with that file and does not change it.
+- A relative path pattern (`secrets/*`) is relative to the repo's top, and in a worktree to the worktree's top too.
+- Global rules, global agent frontmatter, and session approvals relate to them as they do to the started folder's project config.
+- A file that is there but cannot be read or validated, or is no regular file of at most 1 MiB, is reported by its path and [fails closed](#merge-precedence).
+  So is a git file (`.git`, `commondir`) that leads to them.
+
+Nothing is read above the repo's top, nor from the folders between it and the started one.
+A nested repo and a submodule are repos of their own.
+A bare repo has no main checkout, and neither does a worktree whose main checkout is gone.
+Without a git repo, only the started folder is read.
+
+The `config.resolved` review-log entry lists these files with `"onlyRestricts": true`, and `/permission-system show` lists their rules by file.
+The repo is looked for when a session starts or reloads; a change to a file applies as it does for the started folder's.
 
 > **Coming from OpenCode?**
 > This extension's permission model was inspired by OpenCode's.

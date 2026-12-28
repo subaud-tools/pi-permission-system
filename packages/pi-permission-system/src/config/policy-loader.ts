@@ -75,6 +75,8 @@ export interface ResolvedScopePath {
   /** `null` when the scope has no location (no project is configured). */
   readonly path: string | null;
   readonly exists: boolean;
+  /** Set for a file further up than the session's directory. */
+  readonly onlyRestricts?: boolean;
 }
 
 /** Every config scope's location, lowest precedence first. */

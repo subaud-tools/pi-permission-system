@@ -133,7 +133,10 @@ describe("PermissionSession", () => {
 
       session.resetForNewSession(ctx, true);
 
-      expect(pm.configureForCwd).toHaveBeenCalledWith("/new/project");
+      expect(pm.configureForCwd).toHaveBeenCalledWith(
+        "/new/project",
+        "/new/project",
+      );
     });
 
     it("withholds the project cwd (global-only) when the project is untrusted", () => {
@@ -143,7 +146,10 @@ describe("PermissionSession", () => {
 
       session.resetForNewSession(ctx, false);
 
-      expect(pm.configureForCwd).toHaveBeenCalledWith(undefined);
+      expect(pm.configureForCwd).toHaveBeenCalledWith(
+        undefined,
+        "/new/project",
+      );
     });
 
     it("clears skill entries", () => {
@@ -453,7 +459,7 @@ describe("PermissionSession", () => {
 
       session.reload(true);
 
-      expect(pm.configureForCwd).toHaveBeenCalledWith("/project");
+      expect(pm.configureForCwd).toHaveBeenCalledWith("/project", "/project");
     });
 
     it("withholds the project cwd (global-only) when the project is untrusted", () => {
@@ -464,7 +470,7 @@ describe("PermissionSession", () => {
 
       session.reload(false);
 
-      expect(pm.configureForCwd).toHaveBeenCalledWith(undefined);
+      expect(pm.configureForCwd).toHaveBeenCalledWith(undefined, "/project");
     });
 
     it("clears skill entries", () => {

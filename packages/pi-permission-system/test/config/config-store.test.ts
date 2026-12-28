@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ── Module mocks (hoisted) ─────────────────────────────────────────────────
@@ -40,6 +40,7 @@ import {
   getGlobalConfigDir,
   getGlobalConfigPath,
   getLegacyGlobalPolicyPath,
+  getProjectConfigPath,
 } from "#src/config/config-paths";
 import {
   ConfigStore,
@@ -352,6 +353,13 @@ describe("ConfigStore", () => {
   // ── save() ─────────────────────────────────────────────────────────────
 
   describe("save()", () => {
+    async function useRealLoader(): Promise<void> {
+      const { loadAndMergeConfigs } = await vi.importActual<
+        typeof import("#src/config/config-loader")
+      >("#src/config/config-loader");
+      mockLoadAndMergeConfigs.mockImplementation(loadAndMergeConfigs);
+    }
+
     describe("when the write lands", () => {
       it("writes the knobs to the global config file and reports it saved", () => {
         const { store } = makeStore();
@@ -369,10 +377,7 @@ describe("ConfigStore", () => {
       });
 
       it("persists the double-press setting across the next refresh", async () => {
-        const { loadAndMergeConfigs } = await vi.importActual<
-          typeof import("#src/config/config-loader")
-        >("#src/config/config-loader");
-        mockLoadAndMergeConfigs.mockImplementation(loadAndMergeConfigs);
+        await useRealLoader();
         const { store } = makeStore();
         store.refresh(undefined, true);
 
@@ -409,7 +414,78 @@ describe("ConfigStore", () => {
         });
       });
 
-      it("updates current()", () => {
+      it.each([
+        ["the started folder's", undefined],
+        ["one further up", true],
+      ])("leaves home's yoloMode alone under %s", async (_name, above) => {
+        await useRealLoader();
+        writeGlobalConfig(JSON.stringify({ yoloMode: true }));
+        const project = fixture.dir("config-store-project-");
+        const path = getProjectConfigPath(project);
+        fixture.file(
+          dirname(path),
+          "config.json",
+          JSON.stringify({ yoloMode: false }),
+        );
+        const policyPaths: ResolvedPolicyPathProvider = {
+          getResolvedPolicyPaths: () => [
+            { name: "project", path, exists: true, onlyRestricts: above },
+          ],
+        };
+        const { store } = makeStore({ policyPaths });
+        store.refresh(above ? undefined : project, true);
+        expect(store.current().yoloMode).toBe(false);
+
+        store.save({ debugLog: true }, makeCommandCtx());
+        expect(readGlobalConfig(agentDir)).toEqual({
+          debugLog: true,
+          yoloMode: true,
+        });
+
+        store.save({ yoloMode: true }, makeCommandCtx());
+        expect(store.current()).toMatchObject({
+          debugLog: true,
+          yoloMode: false,
+        });
+      });
+
+      it.each([
+        { name: "false further up", yoloMode: false, above: true, sets: true },
+        { name: "true further up", yoloMode: true, above: true, sets: false },
+        { name: "the started folder's true", yoloMode: true, sets: true },
+        { name: "the started folder's false", yoloMode: false, sets: true },
+        { name: "a started folder without it", sets: false },
+        {
+          name: "an untrusted started folder's",
+          yoloMode: true,
+          trusted: false,
+          sets: false,
+        },
+      ])("names the file that sets yoloMode: $name", async (given) => {
+        await useRealLoader();
+        const { yoloMode, above, trusted = true, sets } = given;
+        const project = fixture.dir("config-store-project-");
+        const path = getProjectConfigPath(project);
+        const policyPaths: ResolvedPolicyPathProvider = {
+          getResolvedPolicyPaths: () => [
+            { name: "project", path, exists: true, onlyRestricts: above },
+          ],
+        };
+        const { store } = makeStore({ policyPaths });
+        store.refresh(above ? undefined : project, trusted);
+        // Written after the load: the answer is about the files as they are.
+        fixture.file(
+          dirname(path),
+          "config.json",
+          JSON.stringify({ yoloMode }),
+        );
+
+        expect(store.yoloModeFile()).toBe(sets ? path : undefined);
+        expect(store.current().yoloMode).toBe(sets && yoloMode);
+      });
+
+      it("updates current()", async () => {
+        await useRealLoader();
         const { store } = makeStore();
         store.save(
           { ...DEFAULT_EXTENSION_CONFIG, debugLog: true },
